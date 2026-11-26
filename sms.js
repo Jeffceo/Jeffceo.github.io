@@ -56,7 +56,16 @@ function attachGlobalOrderListener() {
     if (window.ordersRef) window.ordersRef.off();
     window.ordersRef = db.ref(path);
     window.ordersRef.on('value', snap => {
-        globalOrders = snap.val() || {};
+        const val = snap.val();
+        if (val) {
+            globalOrders = { ...globalOrders, ...val };
+            // Hapus key lokal yang sudah dihapus di Firebase
+            Object.keys(globalOrders).forEach(k => {
+                if (!val[k]) delete globalOrders[k];
+            });
+        } else {
+            globalOrders = {};
+        }
         renderSmsOrders(); 
     });
 }
@@ -624,14 +633,22 @@ export async function executeBuySms(pid, price, name, operator, countryRank = ""
         { product_id: String(pid), price: Number(price), operator: operator };
 
     const j = await apiCall('/create-order', 'POST', payload);
-    if(j.success && j.data) {
-        localStorage.setItem(`pid_${activeProviderKey}_${j.data.orders[0].id}`, pid);
-        localStorage.setItem(`price_${activeProviderKey}_${j.data.orders[0].id}`, price);
+    if(j.success && j.data && j.data.orders && j.data.orders[0]) {
+        const newOrder = j.data.orders[0];
+        localStorage.setItem(`pid_${activeProviderKey}_${newOrder.id}`, pid);
+        localStorage.setItem(`price_${activeProviderKey}_${newOrder.id}`, price);
         
         const savedOp = (activeProviderKey === "smscode") ? name : operator;
-        if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${j.data.orders[0].id}`, savedOp);
+        if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${newOrder.id}`, savedOp);
         
-        if(j.data.orders[0].is_recycled) playSimpleSound('recycled');
+        // Simpan & render langsung dari browser agar kartu nomor langsung muncul tanpa delay
+        if (activeProviderKey === "otpinstan" && newOrder.id && newOrder.phone) {
+            globalOrders[String(newOrder.id)] = newOrder;
+            renderSmsOrders();
+            db.ref(`OTP/${activeProviderKey}/${currentServerName}/${newOrder.id}`).set(newOrder).catch(() => {});
+        }
+        
+        if(newOrder.is_recycled) playSimpleSound('recycled');
         showBuySuccessNotif(); 
 
         pollSms(); updateSmsBal();
@@ -645,12 +662,31 @@ window.executeBuySms = executeBuySms;
 async function pollSms() {
     if (isPolling) return;
     isPolling = true;
-    try { await apiCall('/get-active', 'GET'); } catch (e) {} finally { isPolling = false; }
+    try {
+        const res = await apiCall('/get-active', 'GET');
+        // Sinkronisasi balik jika Worker mengembalikan update OTP terbaru langsung
+        if (activeProviderKey === "otpinstan" && res && res.orders) {
+            Object.entries(res.orders).forEach(([oId, oData]) => {
+                if (!oData) {
+                    delete globalOrders[oId];
+                    db.ref(`OTP/${activeProviderKey}/${currentServerName}/${oId}`).remove().catch(() => {});
+                } else {
+                    globalOrders[oId] = { ...(globalOrders[oId] || {}), ...oData };
+                    db.ref(`OTP/${activeProviderKey}/${currentServerName}/${oId}`).update(oData).catch(() => {});
+                }
+            });
+            renderSmsOrders();
+        }
+    } catch (e) {} finally { isPolling = false; }
 }
 
 export function localHideSmsCard(id) {
     const strId = String(id);
     const hiddenStatus = globalOrders[strId] ? globalOrders[strId].hidden : false;
+    if (globalOrders[strId]) {
+        globalOrders[strId].hidden = !hiddenStatus;
+        renderSmsOrders();
+    }
     db.ref(`OTP/${activeProviderKey}/${currentServerName}/${strId}/hidden`).set(!hiddenStatus);
 }
 window.localHideSmsCard = localHideSmsCard;
@@ -817,6 +853,11 @@ export async function actSms(action, id) {
     if (action === 'replace') {
         const jCancel = await apiCall('/order-action', 'POST', { id, action: 'cancel' });
         if (jCancel.success) {
+            if (activeProviderKey === 'otpinstan') {
+                delete globalOrders[id];
+                renderSmsOrders();
+                db.ref(`OTP/${activeProviderKey}/${currentServerName}/${id}`).remove().catch(() => {});
+            }
             const oldPid = localStorage.getItem(`pid_${activeProviderKey}_${id}`);
             const oldPrice = localStorage.getItem(`price_${activeProviderKey}_${id}`);
             const oldOp = localStorage.getItem(`op_${activeProviderKey}_${id}`) || "any";
@@ -849,6 +890,11 @@ export async function actSms(action, id) {
         if (action === 'finish' || action === 'cancel') {
             delete window.orderOtpIndex[id];
             delete window.orderOtpCount[id];
+            if (activeProviderKey === 'otpinstan') {
+                delete globalOrders[id];
+                renderSmsOrders();
+                db.ref(`OTP/${activeProviderKey}/${currentServerName}/${id}`).remove().catch(() => {});
+            }
         }
         pollSms(); updateSmsBal();
     } else {
