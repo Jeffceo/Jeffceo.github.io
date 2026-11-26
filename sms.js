@@ -9,6 +9,7 @@ const PROVIDERS = {
     "smscode": { name: "COD", url: "https://code.camarugulam.workers.dev", currency: "IDR", minPrice: 0, maxPrice: 1500 },
     "smsvirt": { name: "SVC", url: "https://svco.camarugulam.workers.dev", currency: "USD", minPrice: 0, maxPrice: 15000 },
     "otpcepat": { name: "CEP", url: "https://ocepat.camarugulam.workers.dev", currency: "IDR", minPrice: 0, maxPrice: 1500 },
+    "otpinstan": { name: "INS", url: "https://otpinstan.camarugulam.workers.dev", currency: "IDR", minPrice: 0, maxPrice: 15000 },
 };
 
 let activeProviderKey = localStorage.getItem('xurel_provider') || "herosms";
@@ -144,7 +145,7 @@ export function updateCountryDropdown() {
     let html = '';
     let allowed = ['ID'];
     
-    if (activeProviderKey === 'smscode' || activeProviderKey === 'smsvirt') {
+    if (activeProviderKey === 'smscode' || activeProviderKey === 'smsvirt' || activeProviderKey === 'otpinstan') {
         html += `<option value="ID">🇮🇩 ID</option>`;
         html += `<option value="PH">🇵🇭 PH</option>`;
         allowed.push('PH');
@@ -305,7 +306,7 @@ async function loadServersList() {
         if(res.success && res.servers) select.innerHTML = res.servers.map(k => `<option value="${k}">${k}</option>`).join('');
         else throw new Error("Kosong");
     } catch (e) {
-        select.innerHTML = ["A", "B", "C", "D", "E"].map(k => `<option value="${k}">${k}</option>`).join('');
+        select.innerHTML = ["HP1", "HP2", "HP3", "HP4", "HP5", "HP6", "HP7"].map(k => `<option value="${k}">${k}</option>`).join('');
     }
     const saved = localStorage.getItem(`xurel_hp_${activeProviderKey}`);
     currentServerName = (saved && Array.from(select.options).some(o => o.value === saved)) ? saved : select.options[0].value;
@@ -438,7 +439,7 @@ async function loadSmsPrices() {
     let cMin = PROVIDERS[activeProviderKey].minPrice;
     let cMax = PROVIDERS[activeProviderKey].maxPrice;
     
-    if (activeProviderKey === "smscode" || activeProviderKey === "otpcepat") {
+    if (activeProviderKey === "smscode" || activeProviderKey === "otpcepat" || activeProviderKey === "otpinstan") {
         json.data.filter(i => i.price >= cMin && i.price <= cMax).forEach(i => normalizedPrices.push({ pid: i.id, price: i.price, opCode: i.injected_operator_id || i.operator || 'any', opName: cleanOpName(i.operator) }));
     } else if (activeProviderKey === "smsbower") {
         json.data.filter(i => {
@@ -525,7 +526,11 @@ window.openProviderMenu = openProviderMenu;
 function createCardHTML(oId, phone, priceDisplay, resendState, cancelState, replaceState, otpDisplay, isDone = false, isRecycled = false, expireTime = 0, operatorName = "UNKNOWN", isHidden = false) {
     const doneStyle = isDone ? 'style="background:#e6f4ea; color:var(--fb-green); border-color:var(--fb-green);"' : 'disabled';
     
-    let bColor = activeProviderKey === "herosms" ? "#8e44ad" : activeProviderKey === "smscode" ? "#95a5a6" : activeProviderKey === "smsvirt" ? "#007bff" : "#ff7b00"; 
+    let bColor = activeProviderKey === "herosms" ? "#8e44ad" 
+               : activeProviderKey === "smscode" ? "#95a5a6" 
+               : activeProviderKey === "smsvirt" ? "#007bff" 
+               : activeProviderKey === "otpinstan" ? "#00a884"
+               : "#ff7b00"; 
     
     const phoneColorStyle = isRecycled ? 'color: var(--fb-red);' : '';
     const recycledBadge = isRecycled ? `<span style="font-size:9px; color:#fff; background:var(--fb-red); padding:2px 5px; border-radius:4px; margin-left:8px;">DAUR ULANG</span>` : '';
@@ -616,6 +621,8 @@ export async function executeBuySms(pid, price, name, operator, countryRank = ""
 
     let payload = (activeProviderKey === "smscode") ? 
         { type: "product", product_id: parseInt(pid), price: Number(price), operator: name } : 
+        (activeProviderKey === "otpinstan") ?
+        { product_id: String(pid), price: Number(price), operator: name } :
         { product_id: String(pid), price: price, operator: operator };
 
     const j = await apiCall('/create-order', 'POST', payload);
@@ -623,7 +630,7 @@ export async function executeBuySms(pid, price, name, operator, countryRank = ""
         localStorage.setItem(`pid_${activeProviderKey}_${j.data.orders[0].id}`, pid);
         localStorage.setItem(`price_${activeProviderKey}_${j.data.orders[0].id}`, price);
         
-        const savedOp = (activeProviderKey === "smscode") ? name : operator;
+        const savedOp = (activeProviderKey === "smscode" || activeProviderKey === "otpinstan") ? name : operator;
         if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${j.data.orders[0].id}`, savedOp);
         
         if(j.data.orders[0].is_recycled) playSimpleSound('recycled');
