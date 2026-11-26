@@ -621,16 +621,14 @@ export async function executeBuySms(pid, price, name, operator, countryRank = ""
 
     let payload = (activeProviderKey === "smscode") ? 
         { type: "product", product_id: parseInt(pid), price: Number(price), operator: name } : 
-        (activeProviderKey === "otpinstan") ?
-        { product_id: String(pid), price: Number(price), operator: name } :
-        { product_id: String(pid), price: price, operator: operator };
+        { product_id: String(pid), price: Number(price), operator: operator };
 
     const j = await apiCall('/create-order', 'POST', payload);
     if(j.success && j.data) {
         localStorage.setItem(`pid_${activeProviderKey}_${j.data.orders[0].id}`, pid);
         localStorage.setItem(`price_${activeProviderKey}_${j.data.orders[0].id}`, price);
         
-        const savedOp = (activeProviderKey === "smscode" || activeProviderKey === "otpinstan") ? name : operator;
+        const savedOp = (activeProviderKey === "smscode") ? name : operator;
         if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${j.data.orders[0].id}`, savedOp);
         
         if(j.data.orders[0].is_recycled) playSimpleSound('recycled');
