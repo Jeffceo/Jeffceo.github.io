@@ -643,6 +643,8 @@ export async function executeBuySms(pid, price, name, operator, countryCode = ""
     const j = await apiCall('/create-order', 'POST', payload);
     if (j.success && j.data && j.data.orders && j.data.orders[0]) {
         const newOrder = j.data.orders[0];
+        const newIdStr = String(newOrder.id);
+
         localStorage.setItem(`pid_${activeProviderKey}_${newOrder.id}`, pid);
         localStorage.setItem(`price_${activeProviderKey}_${newOrder.id}`, price);
         localStorage.setItem(`country_${activeProviderKey}_${newOrder.id}`, targetCountry);
@@ -650,9 +652,21 @@ export async function executeBuySms(pid, price, name, operator, countryCode = ""
         const savedOp = (activeProviderKey === "smscode") ? name : operator;
         if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${newOrder.id}`, savedOp);
 
-        if (activeProviderKey === "otpinstan" && newOrder.id && newOrder.phone) {
-            globalOrders[String(newOrder.id)] = newOrder;
-            renderSmsOrders();
+        // Sembunyikan order aktif sebelumnya agar hanya order terbaru yang tampil di atas (seperti di HER)
+        Object.keys(globalOrders).forEach(existingId => {
+            if (String(existingId) !== newIdStr && globalOrders[existingId] && !globalOrders[existingId].hidden) {
+                globalOrders[existingId].hidden = true;
+                if (currentServerName) {
+                    db.ref(`OTP/${activeProviderKey}/${currentServerName}/${existingId}/hidden`).set(true).catch(() => {});
+                }
+            }
+        });
+
+        newOrder.hidden = false;
+        globalOrders[newIdStr] = newOrder;
+        renderSmsOrders();
+
+        if (activeProviderKey === "otpinstan" && newOrder.id && newOrder.phone && currentServerName) {
             db.ref(`OTP/${activeProviderKey}/${currentServerName}/${newOrder.id}`).set(newOrder).catch(() => {});
         }
 
