@@ -448,26 +448,32 @@ async function loadSmsPrices() {
     let cMax = PROVIDERS[activeProviderKey].maxPrice;
 
     if (activeProviderKey === "smscode" || activeProviderKey === "otpcepat" || activeProviderKey === "otpinstan") {
-        json.data.filter(i => i.price >= cMin && i.price <= cMax).forEach(i => normalizedPrices.push({
-            pid: i.id,
-            price: i.price,
-            opCode: i.injected_operator_id || i.operator || 'any',
-            opName: cleanOpName(i.operator),
-            countryCode: activeCountry
-        }));
+        json.data.filter(i => i.price >= cMin && i.price <= cMax).forEach(i => {
+            const customUsd = (i.price_usd !== undefined && i.price_usd !== "")
+                ? i.price_usd
+                : (activeProviderKey === "otpinstan" && currentUsdRate > 0 ? Number((i.price / currentUsdRate).toFixed(6)) : "");
+            normalizedPrices.push({
+                pid: i.id,
+                price: i.price,
+                customPriceUsd: customUsd,
+                opCode: i.injected_operator_id || i.operator || 'any',
+                opName: cleanOpName(i.operator),
+                countryCode: activeCountry
+            });
+        });
     } else if (activeProviderKey === "smsbower") {
         json.data.filter(i => {
             let idr = parseFloat(i.price) * currentUsdRate;
             return idr >= cMin && idr <= cMax;
         }).forEach(i => {
-            normalizedPrices.push({ pid: i.id, price: i.price, opCode: i.injected_operator_id || 'any', opName: cleanOpName(i.operator), countryCode: activeCountry });
+            normalizedPrices.push({ pid: i.id, price: i.price, customPriceUsd: "", opCode: i.injected_operator_id || 'any', opName: cleanOpName(i.operator), countryCode: activeCountry });
         });
     } else if (activeProviderKey === "herosms" || activeProviderKey === "hwa" || activeProviderKey === "smsvirt") {
         json.data.filter(i => { let idr = parseFloat(i.price) * currentUsdRate; return idr >= cMin && idr <= cMax; }).forEach(i => {
-            normalizedPrices.push({ pid: i.id, price: i.price, opCode: 'any', opName: 'ANY (ACAK)', countryCode: activeCountry });
+            normalizedPrices.push({ pid: i.id, price: i.price, customPriceUsd: "", opCode: 'any', opName: 'ANY (ACAK)', countryCode: activeCountry });
             if (i.operatorStock) {
                 let opList = Array.isArray(i.operatorStock) ? i.operatorStock : Object.keys(i.operatorStock);
-                opList.forEach(op => { normalizedPrices.push({ pid: i.id, price: i.price, opCode: op, opName: cleanOpName(op), countryCode: activeCountry }); });
+                opList.forEach(op => { normalizedPrices.push({ pid: i.id, price: i.price, customPriceUsd: "", opCode: op, opName: cleanOpName(op), countryCode: activeCountry }); });
             }
         });
     }
@@ -526,7 +532,7 @@ export function openProviderMenu(price) {
         let pinBadgeHTML = isFavOp ? `<span style="color: var(--fb-green); font-weight: 900; margin-left: 8px;">AKTIF</span>` : '';
         let pinIconHTML = isFavOp ? `<i class="fa-solid fa-circle-check" onclick="event.stopPropagation(); toggleFavoriteOp('${item.opName.toUpperCase()}')" style="color: var(--fb-green); font-size:16px; cursor:pointer; padding-left:10px;"></i>` : `<i class="fa-regular fa-circle" onclick="event.stopPropagation(); toggleFavoriteOp('${item.opName.toUpperCase()}')" style="color: #bdc3c7; font-size:16px; cursor:pointer; padding-left:10px;"></i>`;
         return `<div class="price-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px; padding: 12px 15px; background: #fff; border: 1px solid #eee; border-radius: 8px;">
-                    <div style="flex: 1; cursor: pointer; font-weight:900; color:var(--fb-text); display:flex; align-items:center;" onclick="executeBuySms('${item.pid}', ${item.price}, '${item.opName}', '${item.opCode}', '${item.countryCode || activeCountry}')">
+                    <div style="flex: 1; cursor: pointer; font-weight:900; color:var(--fb-text); display:flex; align-items:center;" onclick="executeBuySms('${item.pid}', ${item.price}, '${item.opName}', '${item.opCode}', '${item.countryCode || activeCountry}', '${item.customPriceUsd || ""}')">
                         ${item.opName.toUpperCase()} ${pinBadgeHTML}
                     </div>${pinIconHTML}
                 </div>`;
@@ -631,14 +637,20 @@ function showOtpSuccessNotif() {
 // ==========================================
 // 7. RENDER LOGIC UTAMA SINKRONISASI FIREBASE
 // ==========================================
-export async function executeBuySms(pid, price, name, operator, countryCode = "") {
+export async function executeBuySms(pid, price, name, operator, countryCode = "", customPriceUsd = "") {
     const targetCountry = (countryCode || activeCountry || "ID").toUpperCase();
     const pText = formatDisplayPrice(price, PROVIDERS[activeProviderKey].currency);
     if (!await showModal("Konfirmasi", `Beli nomor (${targetCountry}) untuk ${name.toUpperCase()} seharga ${pText.replace(/<[^>]*>?/gm, '')}?`, "confirm")) return;
 
     let payload = (activeProviderKey === "smscode") ?
         { type: "product", product_id: parseInt(pid), price: Number(price), operator: name, country: targetCountry } :
-        { product_id: String(pid), price: Number(price), operator: operator, country: targetCountry };
+        {
+            product_id: String(pid),
+            price: Number(price),
+            operator: operator,
+            country: targetCountry,
+            ...(customPriceUsd !== "" ? { custom_price_usd: Number(customPriceUsd) } : {})
+        };
 
     const j = await apiCall('/create-order', 'POST', payload);
     if (j.success && j.data && j.data.orders && j.data.orders[0]) {
@@ -648,6 +660,7 @@ export async function executeBuySms(pid, price, name, operator, countryCode = ""
         localStorage.setItem(`pid_${activeProviderKey}_${newOrder.id}`, pid);
         localStorage.setItem(`price_${activeProviderKey}_${newOrder.id}`, newOrder.price ?? price);
         localStorage.setItem(`country_${activeProviderKey}_${newOrder.id}`, targetCountry);
+        if (customPriceUsd !== "") localStorage.setItem(`usd_${activeProviderKey}_${newOrder.id}`, customPriceUsd);
 
         const savedOp = (activeProviderKey === "smscode") ? name : operator;
         if (savedOp) localStorage.setItem(`op_${activeProviderKey}_${newOrder.id}`, savedOp);
@@ -880,8 +893,9 @@ export async function actSms(action, id) {
             const oldPrice = localStorage.getItem(`price_${activeProviderKey}_${id}`);
             const oldOp = localStorage.getItem(`op_${activeProviderKey}_${id}`) || "any";
             const oldCountry = localStorage.getItem(`country_${activeProviderKey}_${id}`) || activeCountry;
+            const oldUsd = localStorage.getItem(`usd_${activeProviderKey}_${id}`) || "";
 
-            if (oldPid && oldPrice) await executeBuySms(oldPid, oldPrice, oldOp, oldOp, oldCountry);
+            if (oldPid && oldPrice) await executeBuySms(oldPid, oldPrice, oldOp, oldOp, oldCountry, oldUsd);
             else showModal("Info", "Nomor dibatalkan, silakan pilih ulang.", "alert");
         }
         return;
